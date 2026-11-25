@@ -1,0 +1,142 @@
+from typing import Optional
+
+from functools import lru_cache
+from os import getenv
+from pathlib import Path
+from time import time
+from uuid import UUID
+
+from appstoreserverlibrary.models.Environment import Environment
+from appstoreserverlibrary.signed_data_verifier import SignedDataVerifier, VerificationException
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from app.api.bandkey import account, ok
+from app.database import transaction
+
+router = APIRouter(prefix="/api/bandkey/subscriptions")
+
+
+@lru_cache
+def build_verifier(bundle_id, environment, app_id, certificate_paths):
+    certs = [Path(path).read_bytes() for path in certificate_paths]
+    return SignedDataVerifier(certs, True, environment, bundle_id, app_id)
+
+
+def verifier():
+    bundle_id = getenv("BANDKEY_APPLE_BUNDLE_ID")
+    name = getenv("BANDKEY_APPLE_ENVIRONMENT", "Production")
+    raw_app_id = getenv("BANDKEY_APPLE_APP_ID")
+    paths = tuple(path.strip() for path in getenv("BANDKEY_APPLE_ROOT_CERTS", "").split(",") if path.strip())
+    if not bundle_id or not paths or (name == "Production" and not raw_app_id):
+        raise HTTPException(503, "Apple 交易验签未配置")
+    try:
+        environment = {"Production": Environment.PRODUCTION, "Sandbox": Environment.SANDBOX}[name]
+        return build_verifier(bundle_id, environment, int(raw_app_id) if raw_app_id else None, paths)
+    except (KeyError, ValueError, OSError) as error:
+        raise HTTPException(503, "Apple 交易验签配置无效") from error
+
+
+class SignedTransaction(BaseModel):
+    signed_transaction_info: str = Field(min_length=1, max_length=32000)
+
+
+class SignedNotification(BaseModel):
+    signedPayload: str = Field(min_length=1, max_length=128000)
+
+
+def decode_transaction(checker, signed):
+    try:
+        return checker.verify_and_decode_signed_transaction(signed)
+    except VerificationException as error:
+        raise HTTPException(400, "Apple 交易签名无效") from error
+
+
+def save_subscription(cursor, user, purchase):
+    products = {product.strip() for product in getenv("BANDKEY_APPLE_SUBSCRIPTION_PRODUCTS", "").split(",") if product.strip()}
+    if not products:
+        raise HTTPException(503, "订阅商品未配置")
+    if not purchase.appAccountToken or purchase.appAccountToken.casefold() != str(UUID(bytes=user["public_id"])):
+        raise HTTPException(403, "Apple 交易不属于当前账户")
+    if purchase.productId not in products or purchase.expiresDate is None:
+        raise HTTPException(422, "交易不对应 BandKey 订阅商品")
+    if not all((purchase.environment, purchase.originalTransactionId, purchase.transactionId, purchase.purchaseDate, purchase.signedDate)):
+        raise HTTPException(422, "Apple 订阅交易字段不完整")
+
+    key = (purchase.environment.value, purchase.originalTransactionId)
+    values = (purchase.transactionId, purchase.productId, purchase.expiresDate,
+              purchase.revocationDate, purchase.purchaseDate, purchase.signedDate)
+    cursor.execute(
+        """SELECT user_id, signed_at_ms, purchased_at_ms FROM apple_subscriptions
+           WHERE environment = %s AND original_transaction_id = %s FOR UPDATE""", key,
+    )
+    current = cursor.fetchone()
+    if current is None:
+        cursor.execute(
+            """INSERT INTO apple_subscriptions
+               (environment, original_transaction_id, user_id, transaction_id, product_id,
+                expires_at_ms, revoked_at_ms, purchased_at_ms, signed_at_ms)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (*key, user["id"], *values),
+        )
+    elif current["user_id"] != user["id"]:
+        raise HTTPException(409, "订阅已绑定其他账户")
+    elif (purchase.purchaseDate, purchase.signedDate) >= (current["purchased_at_ms"], current["signed_at_ms"]):
+        cursor.execute(
+            """UPDATE apple_subscriptions SET transaction_id = %s, product_id = %s,
+               expires_at_ms = %s, revoked_at_ms = %s, purchased_at_ms = %s, signed_at_ms = %s
+               WHERE environment = %s AND original_transaction_id = %s""", (*values, *key),
+        )
+
+
+def subscription_status(cursor, user_id):
+    cursor.execute(
+        """SELECT environment, original_transaction_id, transaction_id, product_id,
+                  expires_at_ms, revoked_at_ms
+           FROM apple_subscriptions WHERE user_id = %s ORDER BY expires_at_ms DESC""",
+        (user_id,),
+    )
+    now = int(time() * 1000)
+    items = cursor.fetchall()
+    for item in items:
+        item["active"] = item["revoked_at_ms"] is None and item["expires_at_ms"] > now
+    return ok({"active": any(item["active"] for item in items), "items": items})
+
+
+@router.get("")
+def get_subscriptions(authorization: Optional[str] = Header(default=None)):
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        return subscription_status(cursor, user["id"])
+
+
+@router.post("/apple/verify")
+def verify_subscription(body: SignedTransaction, authorization: Optional[str] = Header(default=None)):
+    purchase = decode_transaction(verifier(), body.signed_transaction_info)
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        save_subscription(cursor, user, purchase)
+        return subscription_status(cursor, user["id"])
+
+
+@router.post("/apple/notifications")
+def apple_notification(body: SignedNotification):
+    checker = verifier()
+    try:
+        event = checker.verify_and_decode_notification(body.signedPayload)
+    except VerificationException as error:
+        raise HTTPException(400, "Apple 通知签名无效") from error
+    if not event.data or not event.data.signedTransactionInfo:
+        return ok(None)
+    purchase = decode_transaction(checker, event.data.signedTransactionInfo)
+    products = {product.strip() for product in getenv("BANDKEY_APPLE_SUBSCRIPTION_PRODUCTS", "").split(",") if product.strip()}
+    if not products:
+        raise HTTPException(503, "订阅商品未配置")
+    if not purchase.appAccountToken or purchase.productId not in products or purchase.expiresDate is None:
+        return ok(None)
+    with transaction() as cursor:
+        cursor.execute("SELECT id, public_id FROM users WHERE public_id = %s AND deleted_at IS NULL FOR UPDATE",
+                       (UUID(purchase.appAccountToken).bytes,))
+        user = cursor.fetchone()
+        if user:
+            save_subscription(cursor, user, purchase)
+    return ok(None)

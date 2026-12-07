@@ -1,6 +1,5 @@
 from os import getenv
 from secrets import compare_digest
-from secrets import compare_digest
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -10,6 +9,7 @@ from starlette.exceptions import HTTPException
 
 from app.api.bandkey import router as bandkey_router
 from app.api.modules import router as modules_router
+from app.api.openapi import describe_signature_parameters
 from app.api.subscriptions import router as subscriptions_router
 
 from app.api.client_signature_middleware import ClientSignatureMiddleware
@@ -43,7 +43,7 @@ def create_app() -> FastAPI:
 
     @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(require_docs_auth)])
     def openapi_schema():
-        return app.openapi()
+        return describe_signature_parameters(app.openapi())
     app.include_router(bandkey_router)
     app.include_router(subscriptions_router)
     app.include_router(modules_router)
@@ -62,7 +62,11 @@ def create_app() -> FastAPI:
         app_secret=getenv("BANDKEY_CLIENT_APP_SECRET", "").strip(),
     )
 
-    @app.get("/api/health", tags=["health"])
+    @app.get(
+        "/api/health", tags=["health"],
+        summary="服务健康检查",
+        description="检查 API 进程是否正常响应。服务端配置应用签名密钥时，请求须带验签参数。",
+    )
     async def health() -> dict:
         return {"code": 200, "data": {"status": "ok"}, "message": ""}
 

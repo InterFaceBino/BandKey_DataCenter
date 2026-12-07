@@ -39,11 +39,11 @@ def verifier():
 
 
 class SignedTransaction(BaseModel):
-    signed_transaction_info: str = Field(min_length=1, max_length=32000)
+    signed_transaction_info: str = Field(min_length=1, max_length=32000, description="StoreKit 返回的 Apple 签名交易 JWS。")
 
 
 class SignedNotification(BaseModel):
-    signedPayload: str = Field(min_length=1, max_length=128000)
+    signedPayload: str = Field(min_length=1, max_length=128000, description="Apple 服务器通知 V2 的签名载荷 JWS。")
 
 
 def decode_transaction(checker, signed):
@@ -103,15 +103,23 @@ def subscription_status(cursor, user_id):
     return ok({"active": any(item["active"] for item in items), "items": items})
 
 
-@router.get("")
-def get_subscriptions(authorization: Optional[str] = Header(default=None)):
+@router.get(
+    "",
+    summary="查询订阅权益",
+    description="返回当前账户的订阅记录和有效状态。",
+)
+def get_subscriptions(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         return subscription_status(cursor, user["user_id"])
 
 
-@router.post("/apple/verify")
-def verify_subscription(body: SignedTransaction, authorization: Optional[str] = Header(default=None)):
+@router.post(
+    "/apple/verify",
+    summary="校验 Apple 订阅交易",
+    description="验证 Apple 签名并更新当前账户的订阅权益。",
+)
+def verify_subscription(body: SignedTransaction, authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     purchase = decode_transaction(verifier(), body.signed_transaction_info)
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
@@ -119,8 +127,12 @@ def verify_subscription(body: SignedTransaction, authorization: Optional[str] = 
         return subscription_status(cursor, user["user_id"])
 
 
-@router.post("/apple/unlocks/verify")
-def verify_module_unlock(body: SignedTransaction, authorization: Optional[str] = Header(default=None)):
+@router.post(
+    "/apple/unlocks/verify",
+    summary="校验 Apple 买断交易",
+    description="验证 Apple 签名并记录当前账户的模块买断权益。",
+)
+def verify_module_unlock(body: SignedTransaction, authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     purchase = decode_transaction(verifier(), body.signed_transaction_info)
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
@@ -130,7 +142,11 @@ def verify_module_unlock(body: SignedTransaction, authorization: Optional[str] =
         return ok({"product_id": purchase.productId, "unlocked": unlocked})
 
 
-@router.post("/apple/notifications")
+@router.post(
+    "/apple/notifications",
+    summary="接收 Apple 服务器通知",
+    description="供 Apple Server Notifications V2 调用。服务端校验 Apple 签名后处理交易状态。",
+)
 def apple_notification(body: SignedNotification):
     checker = verifier()
     try:

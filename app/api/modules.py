@@ -3,7 +3,7 @@ from time import time
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, Query, HTTPException
 
 from app.api.bandkey import account, ok
 from app.database import transaction
@@ -59,10 +59,14 @@ def save_unlock(cursor, user_id, purchase):
     return existing["revoked_at_ms"] is None
 
 
-@router.get("")
+@router.get(
+    "",
+    summary="查询功能模块",
+    description="返回模块目录、平台购买能力以及当前账户的模块解锁状态。",
+)
 def get_modules(
-    authorization: Optional[str] = Header(default=None),
-    platform: Optional[Literal["ios", "android"]] = None,
+    authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。"),
+    platform: Optional[Literal["ios", "android"]] = Query(None, description="客户端平台，可选 ios 或 android。省略时使用兼容响应格式。"),
 ):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)

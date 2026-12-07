@@ -54,7 +54,7 @@ def profile(user):
 
 
 class Profile(BaseModel):
-    display_name: Optional[str] = Field(default=None, max_length=100)
+    display_name: Optional[str] = Field(default=None, max_length=100, description="用户显示名称。")
 
 
 def issue_session(cursor, user_id):
@@ -67,8 +67,12 @@ def issue_session(cursor, user_id):
     return token
 
 
-@router.post("/users", tags=["user"], status_code=201)
-def create_user(body: Profile, token: UUID = Query(...)):
+@router.post(
+    "/users", tags=["user"], status_code=201,
+    summary="创建账户",
+    description="创建 BandKey 账户，返回用户 UUID、会话令牌和首次展示的恢复密钥。",
+)
+def create_user(body: Profile, token: UUID = Query(..., description="由客户端生成的账户 UUID，同时参与应用验签。")):
     user_id = token.bytes
     recovery_key = secrets.token_urlsafe(32)
     with transaction() as cursor:
@@ -96,10 +100,14 @@ def create_user(body: Profile, token: UUID = Query(...)):
 
 
 class Recovery(BaseModel):
-    recovery_key: str = Field(min_length=43, max_length=43)
+    recovery_key: str = Field(min_length=43, max_length=43, description="创建账户时获得的恢复密钥。")
 
 
-@router.post("/users/session", tags=["user"])
+@router.post(
+    "/users/session", tags=["user"],
+    summary="使用恢复密钥登录",
+    description="恢复原账户并签发有效期为 30 天的会话令牌。",
+)
 def recover_session(body: Recovery):
     with transaction() as cursor:
         cursor.execute(
@@ -114,15 +122,23 @@ def recover_session(body: Recovery):
         return ok({**profile(user), "session_token": issue_session(cursor, user["user_id"])})
 
 
-@router.get("/users/me", tags=["user"])
-def get_user(authorization: Optional[str] = Header(default=None)):
+@router.get(
+    "/users/me", tags=["user"],
+    summary="查看当前账户",
+    description="返回当前会话所属账户的个人资料。",
+)
+def get_user(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         return ok(profile(user))
 
 
-@router.patch("/users/me", tags=["user"])
-def update_user(body: Profile, authorization: Optional[str] = Header(default=None)):
+@router.patch(
+    "/users/me", tags=["user"],
+    summary="修改昵称",
+    description="更新当前账户的显示名称。",
+)
+def update_user(body: Profile, authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         if "display_name" in body.model_fields_set:
@@ -132,8 +148,12 @@ def update_user(body: Profile, authorization: Optional[str] = Header(default=Non
         return ok(profile(user))
 
 
-@router.post("/users/me/session/rotate", tags=["user"])
-def rotate_session(authorization: Optional[str] = Header(default=None)):
+@router.post(
+    "/users/me/session/rotate", tags=["user"],
+    summary="轮换会话令牌",
+    description="签发新令牌并撤销当前令牌。",
+)
+def rotate_session(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     token = secrets.token_urlsafe(32)
     with transaction() as cursor:
         _, token_hash = account(cursor, authorization)
@@ -145,8 +165,12 @@ def rotate_session(authorization: Optional[str] = Header(default=None)):
     return ok({"session_token": token})
 
 
-@router.delete("/users/me/session", tags=["user"])
-def logout(authorization: Optional[str] = Header(default=None)):
+@router.delete(
+    "/users/me/session", tags=["user"],
+    summary="退出登录",
+    description="撤销当前设备使用的会话令牌。",
+)
+def logout(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         _, token_hash = account(cursor, authorization)
         cursor.execute("UPDATE user_sessions SET revoked_at = UTC_TIMESTAMP(6) WHERE refresh_token_hash = %s",
@@ -154,8 +178,12 @@ def logout(authorization: Optional[str] = Header(default=None)):
     return ok(None)
 
 
-@router.delete("/users/me", tags=["user"])
-def delete_user(authorization: Optional[str] = Header(default=None)):
+@router.delete(
+    "/users/me", tags=["user"],
+    summary="注销账户",
+    description="软删除当前账户并撤销该账户的全部会话。",
+)
+def delete_user(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         cursor.execute("UPDATE users SET deleted_at = UTC_TIMESTAMP(6) WHERE user_id = %s", (user["user_id"],))
@@ -164,12 +192,20 @@ def delete_user(authorization: Optional[str] = Header(default=None)):
     return ok(None)
 
 
-@router.get("/lexicon", tags=["lexicon"])
-def lexicon(version: str = ""):
+@router.get(
+    "/lexicon", tags=["lexicon"],
+    summary="查询补充词库",
+    description="返回当前发布的补充词库版本、HTTPS 下载地址和可选词条数。",
+)
+def lexicon(version: str = Query("", description="客户端当前的补充词库版本，可留空。接口返回最新发布信息，由客户端比较版本。")):
     return lexicon_release("BANDKEY_LEXICON")
 
 
-@router.get("/lexicon/base", tags=["lexicon"])
+@router.get(
+    "/lexicon/base", tags=["lexicon"],
+    summary="查询基础词库",
+    description="返回公共基础词库的最新版本、HTTPS 下载地址和可选词条数。",
+)
 def base_lexicon():
     return lexicon_release("BANDKEY_BASE_LEXICON")
 
@@ -195,10 +231,10 @@ def lexicon_metadata(prefix):
 
 
 class UserLexicon(BaseModel):
-    user_id: UUID
-    revision: int = Field(ge=0)
-    upserts: list[str] = Field(max_length=10000)
-    deleted_words: list[str] = Field(max_length=10000)
+    user_id: UUID = Field(description="登录账户的 UUID，必须与会话所属账户一致。")
+    revision: int = Field(ge=0, description="上次同步获得的修订号，首次上传使用 0。")
+    upserts: list[str] = Field(max_length=10000, description="个人新增或修改的词条。每项是一行无表头 TSV，第一列为词条。")
+    deleted_words: list[str] = Field(max_length=10000, description="个人隐藏的词条列表。应用到基础词库和个人词条后得到最终结果。")
 
 
 def user_lexicon(cursor, user_id):
@@ -208,8 +244,12 @@ def user_lexicon(cursor, user_id):
     return {"user_id": str(UUID(bytes=user_id)), "revision": row["revision"] if row else 0, **content}
 
 
-@router.get("/lexicon/sync", tags=["lexicon"])
-def sync_lexicon(authorization: Optional[str] = Header(default=None)):
+@router.get(
+    "/lexicon/sync", tags=["lexicon"],
+    summary="获取账户词库",
+    description="返回 base 公共基础词库的发布信息，以及 personal 当前账户的增改词条、删除标记和修订号。",
+)
+def sync_lexicon(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         return ok({
@@ -218,8 +258,12 @@ def sync_lexicon(authorization: Optional[str] = Header(default=None)):
         })
 
 
-@router.put("/lexicon/personal", tags=["lexicon"])
-def save_user_lexicon(body: UserLexicon, authorization: Optional[str] = Header(default=None)):
+@router.put(
+    "/lexicon/personal", tags=["lexicon"],
+    summary="上传个人词库",
+    description="保存个人词库的完整变更快照。修订号冲突返回 409，客户端应重新拉取后合并。",
+)
+def save_user_lexicon(body: UserLexicon, authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         user_id = user["user_id"]
@@ -262,17 +306,17 @@ def save_user_lexicon(body: UserLexicon, authorization: Optional[str] = Header(d
 
 
 class WrongWord(BaseModel):
-    text: str = Field(min_length=1, max_length=255)
-    hint: str = Field(max_length=2000)
-    exams: list[str] = Field(default_factory=list, max_length=32)
-    added_at: float = Field(ge=0, allow_inf_nan=False)
-    last_typed: float = Field(ge=0, allow_inf_nan=False)
-    review_count: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=255, description="错词正文。")
+    hint: str = Field(max_length=2000, description="错词提示。")
+    exams: list[str] = Field(default_factory=list, max_length=32, description="错词所属的考试标签列表。")
+    added_at: float = Field(ge=0, allow_inf_nan=False, description="添加时间，Unix 时间戳（秒）。")
+    last_typed: float = Field(ge=0, allow_inf_nan=False, description="最近一次输入的 Unix 时间戳（秒）。")
+    review_count: int = Field(ge=0, description="复习次数。")
 
 
 class WrongWordBook(BaseModel):
-    revision: int = Field(ge=0)
-    items: list[WrongWord] = Field(max_length=5000)
+    revision: int = Field(ge=0, description="上次同步获得的修订号，首次上传使用 0。")
+    items: list[WrongWord] = Field(max_length=5000, description="要保存的完整错词条目列表。")
 
 
 def read_book(cursor, user_id):
@@ -283,15 +327,23 @@ def read_book(cursor, user_id):
     return {"revision": book["revision"], "items": json.loads(book["items"])}
 
 
-@router.get("/wrong-words", tags=["wrong-word"])
-def get_wrong_words(authorization: Optional[str] = Header(default=None)):
+@router.get(
+    "/wrong-words", tags=["wrong-word"],
+    summary="获取错词本",
+    description="读取当前账户的错词条目和同步修订号。",
+)
+def get_wrong_words(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         return ok(read_book(cursor, user["user_id"]))
 
 
-@router.put("/wrong-words", tags=["wrong-word"])
-def save_wrong_words(body: WrongWordBook, authorization: Optional[str] = Header(default=None)):
+@router.put(
+    "/wrong-words", tags=["wrong-word"],
+    summary="上传错词本",
+    description="保存当前账户的完整错词本。修订号冲突返回 409。",
+)
+def save_wrong_words(body: WrongWordBook, authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     if any(not word.text.strip() for word in body.items) or len({word.text for word in body.items}) != len(body.items):
         raise HTTPException(422, "错词为空或重复")
     items = [word.model_dump() for word in body.items]

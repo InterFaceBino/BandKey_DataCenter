@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.bandkey import account, ok
+from app.api.modules import product_type, save_unlock
 from app.database import transaction
 
 router = APIRouter(prefix="/api/bandkey/subscriptions")
@@ -56,7 +57,7 @@ def save_subscription(cursor, user, purchase):
     products = {product.strip() for product in getenv("BANDKEY_APPLE_SUBSCRIPTION_PRODUCTS", "").split(",") if product.strip()}
     if not products:
         raise HTTPException(503, "订阅商品未配置")
-    if not purchase.appAccountToken or purchase.appAccountToken.casefold() != str(UUID(bytes=user["public_id"])):
+    if not purchase.appAccountToken or purchase.appAccountToken.casefold() != str(UUID(bytes=user["user_id"])):
         raise HTTPException(403, "Apple 交易不属于当前账户")
     if purchase.productId not in products or purchase.expiresDate is None:
         raise HTTPException(422, "交易不对应 BandKey 订阅商品")
@@ -76,9 +77,9 @@ def save_subscription(cursor, user, purchase):
             """INSERT INTO apple_subscriptions
                (environment, original_transaction_id, user_id, transaction_id, product_id,
                 expires_at_ms, revoked_at_ms, purchased_at_ms, signed_at_ms)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (*key, user["id"], *values),
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (*key, user["user_id"], *values),
         )
-    elif current["user_id"] != user["id"]:
+    elif current["user_id"] != user["user_id"]:
         raise HTTPException(409, "订阅已绑定其他账户")
     elif (purchase.purchaseDate, purchase.signedDate) >= (current["purchased_at_ms"], current["signed_at_ms"]):
         cursor.execute(
@@ -106,7 +107,7 @@ def subscription_status(cursor, user_id):
 def get_subscriptions(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
-        return subscription_status(cursor, user["id"])
+        return subscription_status(cursor, user["user_id"])
 
 
 @router.post("/apple/verify")
@@ -115,7 +116,18 @@ def verify_subscription(body: SignedTransaction, authorization: Optional[str] = 
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         save_subscription(cursor, user, purchase)
-        return subscription_status(cursor, user["id"])
+        return subscription_status(cursor, user["user_id"])
+
+
+@router.post("/apple/unlocks/verify")
+def verify_module_unlock(body: SignedTransaction, authorization: Optional[str] = Header(default=None)):
+    purchase = decode_transaction(verifier(), body.signed_transaction_info)
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        if product_type(cursor, purchase.productId) != "non_consumable":
+            raise HTTPException(422, "交易不对应一次性解锁商品")
+        unlocked = save_unlock(cursor, user["user_id"], purchase)
+        return ok({"product_id": purchase.productId, "unlocked": unlocked})
 
 
 @router.post("/apple/notifications")
@@ -128,15 +140,19 @@ def apple_notification(body: SignedNotification):
     if not event.data or not event.data.signedTransactionInfo:
         return ok(None)
     purchase = decode_transaction(checker, event.data.signedTransactionInfo)
-    products = {product.strip() for product in getenv("BANDKEY_APPLE_SUBSCRIPTION_PRODUCTS", "").split(",") if product.strip()}
-    if not products:
-        raise HTTPException(503, "订阅商品未配置")
-    if not purchase.appAccountToken or purchase.productId not in products or purchase.expiresDate is None:
+    if not purchase.appAccountToken:
         return ok(None)
     with transaction() as cursor:
-        cursor.execute("SELECT id, public_id FROM users WHERE public_id = %s AND deleted_at IS NULL FOR UPDATE",
+        purchase_type = product_type(cursor, purchase.productId)
+        products = {product.strip() for product in getenv("BANDKEY_APPLE_SUBSCRIPTION_PRODUCTS", "").split(",") if product.strip()}
+        is_subscription = purchase.productId in products and purchase.expiresDate is not None
+        if purchase_type != "non_consumable" and not is_subscription:
+            return ok(None)
+        cursor.execute("SELECT user_id FROM users WHERE user_id = %s AND deleted_at IS NULL FOR UPDATE",
                        (UUID(purchase.appAccountToken).bytes,))
         user = cursor.fetchone()
-        if user:
+        if user and purchase_type == "non_consumable":
+            save_unlock(cursor, user["user_id"], purchase)
+        elif user:
             save_subscription(cursor, user, purchase)
     return ok(None)

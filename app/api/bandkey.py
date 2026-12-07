@@ -5,9 +5,11 @@ import json
 import secrets
 from os import getenv
 from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from pymysql.err import IntegrityError
+
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.database import transaction
@@ -29,8 +31,8 @@ def account(cursor, authorization: Optional[str]):
         raise HTTPException(401, "需要用户会话")
     token_hash = digest(token)
     cursor.execute(
-        """SELECT u.id, u.public_id, u.display_name FROM user_sessions s
-           JOIN users u ON u.id = s.user_id
+        """SELECT u.user_id, u.display_name FROM user_sessions s
+           JOIN users u ON u.user_id = s.user_id
            WHERE s.refresh_token_hash = %s AND s.revoked_at IS NULL
              AND s.expires_at > UTC_TIMESTAMP(6) AND u.deleted_at IS NULL
            FOR UPDATE""",
@@ -43,8 +45,10 @@ def account(cursor, authorization: Optional[str]):
 
 
 def profile(user):
+    user_id = str(UUID(bytes=user["user_id"]))
     return {
-        "id": str(UUID(bytes=user["public_id"])),
+        "id": user_id,
+        "user_id": user_id,
         "display_name": user["display_name"],
     }
 
@@ -64,24 +68,29 @@ def issue_session(cursor, user_id):
 
 
 @router.post("/users", status_code=201)
-def create_user(body: Profile):
-    public_id = uuid4()
+def create_user(body: Profile, token: UUID = Query(...)):
+    user_id = token.bytes
     recovery_key = secrets.token_urlsafe(32)
     with transaction() as cursor:
-        cursor.execute(
-            "INSERT INTO users (public_id, display_name) VALUES (%s, %s)",
-            (public_id.bytes, body.display_name),
-        )
-        user_id = cursor.lastrowid
+        try:
+            cursor.execute(
+                "INSERT INTO users (user_id, display_name) VALUES (%s, %s)",
+                (user_id, body.display_name),
+            )
+        except IntegrityError as error:
+            if error.args[0] != 1062:
+                raise
+            raise HTTPException(409, "用户 UUID 已存在") from error
         cursor.execute(
             "INSERT INTO user_recovery_keys (user_id, key_hash) VALUES (%s, %s)",
             (user_id, digest(recovery_key)),
         )
-        token = issue_session(cursor, user_id)
+        session_token = issue_session(cursor, user_id)
     return ok({
-        "id": str(public_id),
+        "id": str(token),
+        "user_id": str(token),
         "display_name": body.display_name,
-        "session_token": token,
+        "session_token": session_token,
         "recovery_key": recovery_key,
     })
 
@@ -94,15 +103,15 @@ class Recovery(BaseModel):
 def recover_session(body: Recovery):
     with transaction() as cursor:
         cursor.execute(
-            """SELECT u.id, u.public_id, u.display_name FROM user_recovery_keys r
-               JOIN users u ON u.id = r.user_id
+            """SELECT u.user_id, u.display_name FROM user_recovery_keys r
+               JOIN users u ON u.user_id = r.user_id
                WHERE r.key_hash = %s AND u.deleted_at IS NULL FOR UPDATE""",
             (digest(body.recovery_key),),
         )
         user = cursor.fetchone()
         if user is None:
             raise HTTPException(401, "恢复密钥无效")
-        return ok({**profile(user), "session_token": issue_session(cursor, user["id"])})
+        return ok({**profile(user), "session_token": issue_session(cursor, user["user_id"])})
 
 
 @router.get("/users/me")
@@ -117,8 +126,8 @@ def update_user(body: Profile, authorization: Optional[str] = Header(default=Non
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         if "display_name" in body.model_fields_set:
-            cursor.execute("UPDATE users SET display_name = %s WHERE id = %s",
-                           (body.display_name, user["id"]))
+            cursor.execute("UPDATE users SET display_name = %s WHERE user_id = %s",
+                           (body.display_name, user["user_id"]))
             user["display_name"] = body.display_name
         return ok(profile(user))
 
@@ -149,21 +158,107 @@ def logout(authorization: Optional[str] = Header(default=None)):
 def delete_user(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
-        cursor.execute("UPDATE users SET deleted_at = UTC_TIMESTAMP(6) WHERE id = %s", (user["id"],))
+        cursor.execute("UPDATE users SET deleted_at = UTC_TIMESTAMP(6) WHERE user_id = %s", (user["user_id"],))
         cursor.execute("UPDATE user_sessions SET revoked_at = UTC_TIMESTAMP(6) WHERE user_id = %s AND revoked_at IS NULL",
-                       (user["id"],))
+                       (user["user_id"],))
     return ok(None)
 
 
 @router.get("/lexicon")
 def lexicon(version: str = ""):
-    published_version = getenv("BANDKEY_LEXICON_VERSION", "").strip()
-    url = getenv("BANDKEY_LEXICON_URL", "").strip()
+    return lexicon_release("BANDKEY_LEXICON")
+
+
+@router.get("/lexicon/base")
+def base_lexicon():
+    return lexicon_release("BANDKEY_BASE_LEXICON")
+
+
+def lexicon_release(prefix):
+    return ok(lexicon_metadata(prefix))
+
+
+def lexicon_metadata(prefix):
+    published_version = getenv(f"{prefix}_VERSION", "").strip()
+    url = getenv(f"{prefix}_URL", "").strip()
     parsed = urlsplit(url)
     if not published_version or parsed.scheme != "https" or not parsed.hostname:
         raise HTTPException(503, "词库尚未发布")
-    count = getenv("BANDKEY_LEXICON_COUNT")
-    return ok({"version": published_version, "url": url, "count": int(count) if count else None})
+    raw_count = getenv(f"{prefix}_COUNT", "").strip()
+    try:
+        count = int(raw_count) if raw_count else None
+        if count is not None and count < 0:
+            raise ValueError("negative lexicon count")
+    except ValueError as error:
+        raise HTTPException(503, "词库词条数量配置无效") from error
+    return {"version": published_version, "url": url, "count": count}
+
+
+class UserLexicon(BaseModel):
+    user_id: UUID
+    revision: int = Field(ge=0)
+    upserts: list[str] = Field(max_length=10000)
+    deleted_words: list[str] = Field(max_length=10000)
+
+
+def user_lexicon(cursor, user_id):
+    cursor.execute("SELECT revision, content FROM user_lexicons WHERE user_id = %s FOR UPDATE", (user_id,))
+    row = cursor.fetchone()
+    content = json.loads(row["content"]) if row else {"upserts": [], "deleted_words": []}
+    return {"user_id": str(UUID(bytes=user_id)), "revision": row["revision"] if row else 0, **content}
+
+
+@router.get("/lexicon/sync")
+def sync_lexicon(authorization: Optional[str] = Header(default=None)):
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        return ok({
+            "base": lexicon_metadata("BANDKEY_BASE_LEXICON"),
+            "personal": user_lexicon(cursor, user["user_id"]),
+        })
+
+
+@router.put("/lexicon/personal")
+def save_user_lexicon(body: UserLexicon, authorization: Optional[str] = Header(default=None)):
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        user_id = user["user_id"]
+        if body.user_id.bytes != user_id:
+            raise HTTPException(403, "词库用户 ID 与当前账户不一致")
+
+        words = [line.split("\t", 1)[0].strip() for line in body.upserts]
+        deleted_words = [word.strip() for word in body.deleted_words]
+        if (
+            any(not word for word in words + deleted_words)
+            or any("\r" in line or "\n" in line for line in body.upserts + body.deleted_words)
+            or any("\t" in word for word in body.deleted_words)
+            or len(set(words)) != len(words)
+            or len(set(deleted_words)) != len(deleted_words)
+            or set(words).intersection(deleted_words)
+        ):
+            raise HTTPException(422, "个人词库包含无效、重复或冲突的词条")
+        content = {"upserts": body.upserts, "deleted_words": deleted_words}
+        payload = json.dumps(content, ensure_ascii=False)
+        if len(payload.encode()) > 2 * 1024 * 1024:
+            raise HTTPException(413, "个人词库超过 2 MiB")
+
+        current = user_lexicon(cursor, user_id)
+        if all(current[key] == value for key, value in content.items()):
+            return ok(current)
+        if body.revision != current["revision"]:
+            raise HTTPException(409, "个人词库版本冲突")
+        revision = current["revision"] + 1
+        if current["revision"] == 0:
+            cursor.execute(
+                "INSERT INTO user_lexicons (user_id, revision, content) VALUES (%s, %s, %s)",
+                (user_id, revision, payload),
+            )
+        else:
+            cursor.execute(
+                "UPDATE user_lexicons SET revision = %s, content = %s WHERE user_id = %s",
+                (revision, payload, user_id),
+            )
+        return ok({"user_id": str(body.user_id), "revision": revision, **content})
 
 
 class WrongWord(BaseModel):
@@ -192,7 +287,7 @@ def read_book(cursor, user_id):
 def get_wrong_words(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
-        return ok(read_book(cursor, user["id"]))
+        return ok(read_book(cursor, user["user_id"]))
 
 
 @router.put("/wrong-words")
@@ -205,7 +300,7 @@ def save_wrong_words(body: WrongWordBook, authorization: Optional[str] = Header(
         raise HTTPException(413, "错词本超过 2 MiB")
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
-        current = read_book(cursor, user["id"])
+        current = read_book(cursor, user["user_id"])
         if items == current["items"]:
             return ok(current)
         if body.revision != current["revision"]:
@@ -213,8 +308,8 @@ def save_wrong_words(body: WrongWordBook, authorization: Optional[str] = Header(
         revision = body.revision + 1
         if current["revision"] == 0:
             cursor.execute("INSERT INTO wrong_word_books (user_id, revision, items) VALUES (%s, %s, %s)",
-                           (user["id"], revision, payload))
+                           (user["user_id"], revision, payload))
         else:
             cursor.execute("UPDATE wrong_word_books SET revision = %s, items = %s WHERE user_id = %s",
-                           (revision, payload, user["id"]))
+                           (revision, payload, user["user_id"]))
         return ok({"revision": revision, "items": items})

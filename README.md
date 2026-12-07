@@ -77,6 +77,8 @@ ORDER BY TABLE_NAME;
 
 除 Apple 回调外，业务 API 要求配置 `BANDKEY_CLIENT_APP_SECRET`。将 query 和 URL 编码表单参数合并（表单覆盖同名 query），移除 `sign`，按键名排序并用 `&` 连接 `key=value`，末尾追加 `app_secret=<密钥>`，计算 UTF-8 字符串的 MD5 十六进制摘要作为 `sign`。配置了 `BANDKEY_CLIENT_APP_ID` 时，请求需要匹配的 `app_id`。
 
+公共查询参数 `platform` 标识客户端平台，取值为小写 `ios` 或 `android`。传入时须和 `app_id` 等字段一起参与签名计算，旧客户端可省略。
+
 请求携带 `nonce` 和公共参数 `token`。现有 iOS 词库 GET 只需 `nonce`、`sign` 和已配置的 `app_id`。写请求带请求体时，把原始请求体的 SHA-256 小写十六进制摘要作为 query 参数 `body_sha256` 一同签名。客户端应发送计算摘要时的同一份序列化字节。
 
 私有接口还需要 `Authorization: Bearer <session_token>`。创建用户时，客户端生成 UUID 并作为查询参数 `token` 传入，服务端将它保存并返回为 `user_id`。已有账户继续使用原有 UUID。公共参数 `token` 也参与应用验签，`nonce` 当前只校验非空，会话凭据和恢复密钥通过 HTTPS 传输。业务和健康检查成功时，响应体统一返回 `{"code":200,"data":...,"message":""}`。创建账户的 HTTP 状态仍为 201。

@@ -47,6 +47,7 @@ class ClientSignatureMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         params = dict(request.query_params)
+        query_platform = params.get("platform")
         if content_type_base(request.headers.get("content-type")) == (
             "application/x-www-form-urlencoded"
         ):
@@ -55,6 +56,13 @@ class ClientSignatureMiddleware(BaseHTTPMiddleware):
             except UnicodeDecodeError:
                 return forbidden("签名参数编码无效")
             params = merge_query_and_urlencoded_form(params, form)
+
+        platform = params.get("platform")
+        if platform is not None and (
+            platform not in {"ios", "android"}
+            or (query_platform is not None and query_platform != platform)
+        ):
+            return forbidden("platform 必须为 ios 或 android，且查询参数与表单中的值须一致")
 
         legacy_lexicon = path == "/api/bandkey/lexicon" and request.method == "GET"
         if not params.get("nonce", "").strip() or (

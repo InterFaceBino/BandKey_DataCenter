@@ -66,7 +66,7 @@ def save_unlock(cursor, user_id, purchase):
 )
 def get_modules(
     authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。"),
-    platform: Optional[Literal["ios", "android"]] = Query(None, description="客户端平台，可选 ios 或 android。省略时使用兼容响应格式。"),
+    platform: Optional[Literal["ios", "android"]] = Query(None, description="客户端平台，取值为 ios 或 android。传入时参与应用验签，省略时使用兼容响应格式。"),
 ):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)

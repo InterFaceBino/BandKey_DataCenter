@@ -67,7 +67,7 @@ def issue_session(cursor, user_id):
     return token
 
 
-@router.post("/users", tags=["账户与登录"], status_code=201)
+@router.post("/users", tags=["user"], status_code=201)
 def create_user(body: Profile, token: UUID = Query(...)):
     user_id = token.bytes
     recovery_key = secrets.token_urlsafe(32)
@@ -99,7 +99,7 @@ class Recovery(BaseModel):
     recovery_key: str = Field(min_length=43, max_length=43)
 
 
-@router.post("/users/session", tags=["账户与登录"])
+@router.post("/users/session", tags=["user"])
 def recover_session(body: Recovery):
     with transaction() as cursor:
         cursor.execute(
@@ -114,14 +114,14 @@ def recover_session(body: Recovery):
         return ok({**profile(user), "session_token": issue_session(cursor, user["user_id"])})
 
 
-@router.get("/users/me", tags=["账户与登录"])
+@router.get("/users/me", tags=["user"])
 def get_user(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         return ok(profile(user))
 
 
-@router.patch("/users/me", tags=["账户与登录"])
+@router.patch("/users/me", tags=["user"])
 def update_user(body: Profile, authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
@@ -132,7 +132,7 @@ def update_user(body: Profile, authorization: Optional[str] = Header(default=Non
         return ok(profile(user))
 
 
-@router.post("/users/me/session/rotate", tags=["账户与登录"])
+@router.post("/users/me/session/rotate", tags=["user"])
 def rotate_session(authorization: Optional[str] = Header(default=None)):
     token = secrets.token_urlsafe(32)
     with transaction() as cursor:
@@ -145,7 +145,7 @@ def rotate_session(authorization: Optional[str] = Header(default=None)):
     return ok({"session_token": token})
 
 
-@router.delete("/users/me/session", tags=["账户与登录"])
+@router.delete("/users/me/session", tags=["user"])
 def logout(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         _, token_hash = account(cursor, authorization)
@@ -154,7 +154,7 @@ def logout(authorization: Optional[str] = Header(default=None)):
     return ok(None)
 
 
-@router.delete("/users/me", tags=["账户与登录"])
+@router.delete("/users/me", tags=["user"])
 def delete_user(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
@@ -164,12 +164,12 @@ def delete_user(authorization: Optional[str] = Header(default=None)):
     return ok(None)
 
 
-@router.get("/lexicon", tags=["词库"])
+@router.get("/lexicon", tags=["lexicon"])
 def lexicon(version: str = ""):
     return lexicon_release("BANDKEY_LEXICON")
 
 
-@router.get("/lexicon/base", tags=["词库"])
+@router.get("/lexicon/base", tags=["lexicon"])
 def base_lexicon():
     return lexicon_release("BANDKEY_BASE_LEXICON")
 
@@ -208,7 +208,7 @@ def user_lexicon(cursor, user_id):
     return {"user_id": str(UUID(bytes=user_id)), "revision": row["revision"] if row else 0, **content}
 
 
-@router.get("/lexicon/sync", tags=["词库"])
+@router.get("/lexicon/sync", tags=["lexicon"])
 def sync_lexicon(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
@@ -218,7 +218,7 @@ def sync_lexicon(authorization: Optional[str] = Header(default=None)):
         })
 
 
-@router.put("/lexicon/personal", tags=["词库"])
+@router.put("/lexicon/personal", tags=["lexicon"])
 def save_user_lexicon(body: UserLexicon, authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
@@ -283,14 +283,14 @@ def read_book(cursor, user_id):
     return {"revision": book["revision"], "items": json.loads(book["items"])}
 
 
-@router.get("/wrong-words", tags=["错词本"])
+@router.get("/wrong-words", tags=["wrong-word"])
 def get_wrong_words(authorization: Optional[str] = Header(default=None)):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
         return ok(read_book(cursor, user["user_id"]))
 
 
-@router.put("/wrong-words", tags=["错词本"])
+@router.put("/wrong-words", tags=["wrong-word"])
 def save_wrong_words(body: WrongWordBook, authorization: Optional[str] = Header(default=None)):
     if any(not word.text.strip() for word in body.items) or len({word.text for word in body.items}) != len(body.items):
         raise HTTPException(422, "错词为空或重复")

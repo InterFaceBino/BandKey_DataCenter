@@ -16,7 +16,14 @@ from app.api.client_signature_middleware import ClientSignatureMiddleware
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="BandKey DataCenter", docs_url=None, redoc_url=None, openapi_url=None)
+    tags = ("health", "user", "lexicon", "wrong-word", "subscription", "module")
+    app = FastAPI(
+        title="BandKey DataCenter",
+        openapi_tags=[{"name": name} for name in tags],
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     docs_auth = HTTPBasic(realm="BandKey Swagger")
     docs_username = getenv("BANDKEY_SWAGGER_USERNAME", "bandkey").encode()
     docs_password = getenv("BANDKEY_SWAGGER_PASSWORD", "bandkey").encode()
@@ -55,7 +62,7 @@ def create_app() -> FastAPI:
         app_secret=getenv("BANDKEY_CLIENT_APP_SECRET", "").strip(),
     )
 
-    @app.get("/api/health", tags=["服务状态"])
+    @app.get("/api/health", tags=["health"])
     async def health() -> dict:
         return {"code": 200, "data": {"status": "ok"}, "message": ""}
 

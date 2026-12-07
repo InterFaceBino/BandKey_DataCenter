@@ -8,7 +8,7 @@ from fastapi import APIRouter, Header, HTTPException
 from app.api.bandkey import account, ok
 from app.database import transaction
 
-router = APIRouter(prefix="/api/bandkey/modules", tags=["module"])
+router = APIRouter(prefix="/api/bandkey/modules", tags=["功能模块"])
 
 
 def product_type(cursor, product_id):

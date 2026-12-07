@@ -15,7 +15,7 @@ from app.api.bandkey import account, ok
 from app.api.modules import product_type, save_unlock
 from app.database import transaction
 
-router = APIRouter(prefix="/api/bandkey/subscriptions")
+router = APIRouter(prefix="/api/bandkey/subscriptions", tags=["订阅与购买"])
 
 
 @lru_cache

@@ -55,7 +55,7 @@ def create_app() -> FastAPI:
         app_secret=getenv("BANDKEY_CLIENT_APP_SECRET", "").strip(),
     )
 
-    @app.get("/api/health")
+    @app.get("/api/health", tags=["服务状态"])
     async def health() -> dict:
         return {"code": 200, "data": {"status": "ok"}, "message": ""}
 

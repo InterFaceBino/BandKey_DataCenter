@@ -1,5 +1,7 @@
 # BandKey DataCenter
 
+生产 API 入口为 https://acetype.baixiongpang.com，Swagger 路径为 `/docs`。
+
 在本目录使用 Python 3.10+ 安装和启动服务。
 
 ```sh
@@ -25,6 +27,7 @@ mysql -u migration_user -p bandkey < sql/003_module_commerce.sql
 mysql -u migration_user -p bandkey < sql/004_one_time_commerce.sql
 mysql -u migration_user -p bandkey < sql/005_module_catalog_names.sql
 mysql -u migration_user -p bandkey < sql/006_user_lexicons.sql
+mysql -u migration_user -p bandkey < sql/007_user_color_configurations.sql
 ```
 
 旧库升级时先停止应用。如果旧库仍使用原始主键，先执行自增主键迁移，再执行 UUID 迁移。已经完成自增主键迁移的旧库只执行第二条命令。全新部署使用上面的建表脚本即可。
@@ -158,3 +161,9 @@ Android 使用相同的账号会话和客户端签名规则，调用 `GET /api/b
 
 
 模块目录统一使用 `module_code`，商品使用 `sku_code`，全量买断包使用 `bundle_code`。模块 API 返回 `module_code` 和 `sku_codes`，同时保留已有的 `module_key` 和 `product_ids` 字段。Apple 交易数据仍使用其原有的 `product_id`。SQL 视图 `module_catalog`、`module_skus` 和 `module_bundle_members` 提供统一的查询名称，业务标识值和现有交易关联保持兼容。
+
+### 账户颜色配置
+
+`PUT /api/bandkey/users/me/color-configuration` 上传完整配置，提交 `preset_id` 和按模块标识、颜色角色分组的 `modules`。每个颜色包含范围为 0 到 1 的 `red`、`green`、`blue` 和 `alpha`。空模块清除其颜色覆盖，缺失的角色使用客户端默认色。
+
+`GET /api/bandkey/users/me/color-configuration` 读取当前账户已保存的配置，无记录时 `data` 为 `null`。两种请求均使用客户端签名和 Bearer 会话。已有部署需执行 `sql/007_user_color_configurations.sql`。

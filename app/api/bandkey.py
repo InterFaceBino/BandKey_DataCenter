@@ -365,3 +365,64 @@ def save_wrong_words(body: WrongWordBook, authorization: Optional[str] = Header(
             cursor.execute("UPDATE wrong_word_books SET revision = %s, items = %s WHERE user_id = %s",
                            (revision, payload, user["user_id"]))
         return ok({"revision": revision, "items": items})
+
+
+class RGBA(BaseModel):
+    red: float = Field(ge=0, le=1, description="红色分量，范围 0 到 1。")
+    green: float = Field(ge=0, le=1, description="绿色分量，范围 0 到 1。")
+    blue: float = Field(ge=0, le=1, description="蓝色分量，范围 0 到 1。")
+    alpha: float = Field(ge=0, le=1, description="不透明度，范围 0 到 1。")
+
+
+class ColorConfiguration(BaseModel):
+    preset_id: str = Field(min_length=1, max_length=64, description="客户端颜色预设标识。")
+    modules: dict[str, dict[str, RGBA]] = Field(
+        max_length=64,
+        description="按模块标识和颜色角色分组的 RGBA 配置。缺失角色使用默认色，空模块清除覆盖。",
+    )
+
+
+@router.get(
+    "/users/me/color-configuration",
+    tags=["user"],
+    summary="获取模块颜色配置",
+    description="读取当前账户已上传的颜色快照。没有上传记录时返回 null。",
+)
+def get_color_configuration(
+    authorization: Optional[str] = Header(
+        default=None, description="登录后的会话令牌，格式为 Bearer <session_token>。"
+    ),
+):
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        cursor.execute(
+            "SELECT content FROM user_color_configurations WHERE user_id = %s",
+            (user["user_id"],),
+        )
+        row = cursor.fetchone()
+        return ok(json.loads(row["content"]) if row else None)
+
+
+@router.put(
+    "/users/me/color-configuration",
+    tags=["user"],
+    summary="上传模块颜色配置",
+    description="用完整快照替换当前账户的颜色配置。账户归属由登录会话确定。",
+)
+def save_color_configuration(
+    body: ColorConfiguration,
+    authorization: Optional[str] = Header(
+        default=None, description="登录后的会话令牌，格式为 Bearer <session_token>。"
+    ),
+):
+    content = body.model_dump_json()
+    if len(content.encode("utf-8")) > 64 * 1024:
+        raise HTTPException(413, "颜色配置超过 64 KiB")
+    with transaction() as cursor:
+        user, _ = account(cursor, authorization)
+        cursor.execute(
+            """INSERT INTO user_color_configurations (user_id, content) VALUES (%s, %s)
+               ON DUPLICATE KEY UPDATE content = %s""",
+            (user["user_id"], content, content),
+        )
+        return ok(body.model_dump())

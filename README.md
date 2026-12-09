@@ -9,11 +9,10 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env
 # 编辑 .env 后运行
-set -a
-source .env
-set +a
 .venv/bin/uvicorn app.main:app
 ```
+
+应用启动时读取仓库根目录的 `.env`，与启动目录无关。宝塔或进程中已设置的环境变量优先。生产环境在服务器上单独保存 BandKey 配置，部署不提交 `.env`。
 
 BandKey 使用独立的 MySQL 数据库 `bandkey`。服务默认连接 `bandkey`，部署配置通过 `BANDKEY_DB_NAME` 显式指定，应用连接使用 UTC。支持 MySQL 5.7.40。会话创建时由应用设置有效期，MySQL 8.0.16 及以上的新库还会通过 `CHECK` 校验有效期。
 

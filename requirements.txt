@@ -2,3 +2,4 @@ fastapi>=0.115.0
 uvicorn>=0.32.0
 PyMySQL>=1.1
 app-store-server-library>=1.0.0
+python-dotenv>=1.0,<2

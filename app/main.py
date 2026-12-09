@@ -1,6 +1,8 @@
 from os import getenv
+from pathlib import Path
 from secrets import compare_digest
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -16,6 +18,7 @@ from app.api.client_signature_middleware import ClientSignatureMiddleware
 
 
 def create_app() -> FastAPI:
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False, interpolate=False)
     tags = ("health", "user", "lexicon", "wrong-word", "subscription", "module")
     app = FastAPI(
         title="BandKey DataCenter",

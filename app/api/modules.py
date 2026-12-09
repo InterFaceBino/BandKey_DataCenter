@@ -79,9 +79,9 @@ def get_modules(
                               SELECT 1 FROM user_module_unlocks u
                               JOIN module_skus purchased ON purchased.sku_code = u.product_id
                               LEFT JOIN module_bundle_members member
-                                ON member.bundle_code = purchased.module_code AND member.module_code = m.module_code
+                                ON member.bundle_code = purchased.module_code
                               WHERE u.user_id = %s AND u.environment = %s AND u.revoked_at_ms IS NULL
-                                AND (purchased.module_code = m.module_code OR member.module_code IS NOT NULL)
+                                AND (purchased.module_code = m.module_code OR member.module_code = m.module_code)
                           )
                           WHEN 'subscription' THEN EXISTS (
                               SELECT 1 FROM apple_subscriptions s

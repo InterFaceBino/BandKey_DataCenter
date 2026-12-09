@@ -19,7 +19,7 @@ def describe_signature_parameters(schema):
                 if parameter["in"] == "header" and parameter["name"] == "authorization":
                     parameter["required"] = True
             documented = {(parameter["in"], parameter["name"]) for parameter in parameters}
-            legacy_lexicon = path == "/api/bandkey/lexicon" and method == "get"
+            legacy_lexicon = path in {"/api/bandkey/lexicon", "/api/bandkey/lexicon/base/content"} and method == "get"
             signature_parameters = list(SIGNATURE_PARAMETERS)
             if method in {"post", "put", "patch", "delete"} and "requestBody" in operation:
                 signature_parameters.append(

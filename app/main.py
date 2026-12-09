@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from app.api.bandkey import router as bandkey_router
+from app.api.base_lexicon import router as base_lexicon_router
 from app.api.modules import router as modules_router
 from app.api.openapi import describe_signature_parameters
 from app.api.subscriptions import router as subscriptions_router
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     def openapi_schema():
         return describe_signature_parameters(app.openapi())
     app.include_router(bandkey_router)
+    app.include_router(base_lexicon_router)
     app.include_router(subscriptions_router)
     app.include_router(modules_router)
 

@@ -166,3 +166,9 @@ Android 使用相同的账号会话和客户端签名规则，调用 `GET /api/b
 `PUT /api/bandkey/users/me/color-configuration` 上传完整配置，提交 `preset_id` 和按模块标识、颜色角色分组的 `modules`。每个颜色包含范围为 0 到 1 的 `red`、`green`、`blue` 和 `alpha`。空模块清除其颜色覆盖，缺失的角色使用客户端默认色。
 
 `GET /api/bandkey/users/me/color-configuration` 读取当前账户已保存的配置，无记录时 `data` 为 `null`。两种请求均使用客户端签名和 Bearer 会话。已有部署需执行 `sql/007_user_color_configurations.sql`。
+
+### 数据库基础词库
+
+新客户端可通过已签名的 `GET /api/bandkey/lexicon/base/content` 直接读取 JSON，响应包含 `version`、`count` 和完整 `items`。每项为一个包含词条及其附加字段的字符串，字段之间以制表符分隔。
+
+执行 `sql/008_base_lexicon.sql` 并在服务端设置 `BANDKEY_LEXICON_PUBLISHER_TOKEN` 后，发布人员可使用 `POST /api/bandkey/lexicon/base/releases` 上传 JSON。请求需带应用签名和 `Publisher-Token` 请求头。上传 `version`、`previous_version`、`upserts` 和 `deleted_words`，首次发布时 `previous_version` 为 `null`。每次发布从上一个快照累积变更，同一版本内删除最后应用。个人词库继续使用现有按账户隔离的 JSON 接口。旧版客户端的基础词库下载接口仍按原协议提供。

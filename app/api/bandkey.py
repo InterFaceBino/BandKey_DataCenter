@@ -252,10 +252,17 @@ def user_lexicon(cursor, user_id):
 def sync_lexicon(authorization: Optional[str] = Header(default=None, description="登录后获得的会话令牌，请使用 Bearer <session_token> 格式。")):
     with transaction() as cursor:
         user, _ = account(cursor, authorization)
-        return ok({
-            "base": lexicon_metadata("BANDKEY_BASE_LEXICON"),
-            "personal": user_lexicon(cursor, user["user_id"]),
-        })
+        try:
+            base = lexicon_metadata("BANDKEY_BASE_LEXICON")
+        except HTTPException as error:
+            if error.status_code != 503:
+                raise
+            cursor.execute(
+                """SELECT version, JSON_LENGTH(items) AS count
+                   FROM base_lexicon_releases ORDER BY revision DESC LIMIT 1"""
+            )
+            base = cursor.fetchone()
+        return ok({"base": base, "personal": user_lexicon(cursor, user["user_id"])})
 
 
 @router.put(

@@ -16,7 +16,10 @@ def describe_signature_parameters(schema):
                 continue
             parameters = operation.setdefault("parameters", [])
             for parameter in parameters:
-                if parameter["in"] == "header" and parameter["name"] == "authorization":
+                if (
+                    parameter["in"] == "header" and parameter["name"] == "authorization"
+                    and path != "/api/bandkey/feedback"
+                ):
                     parameter["required"] = True
             documented = {(parameter["in"], parameter["name"]) for parameter in parameters}
             legacy_lexicon = path in {"/api/bandkey/lexicon", "/api/bandkey/lexicon/base/content"} and method == "get"

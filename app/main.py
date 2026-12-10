@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 
 from app.api.bandkey import router as bandkey_router
 from app.api.base_lexicon import router as base_lexicon_router
+from app.api.feedback import router as feedback_router
 from app.api.modules import router as modules_router
 from app.api.openapi import describe_signature_parameters
 from app.api.subscriptions import router as subscriptions_router
@@ -20,7 +21,7 @@ from app.api.client_signature_middleware import ClientSignatureMiddleware
 
 def create_app() -> FastAPI:
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False, interpolate=False)
-    tags = ("health", "user", "lexicon", "wrong-word", "subscription", "module")
+    tags = ("health", "user", "lexicon", "wrong-word", "subscription", "module", "feedback")
     app = FastAPI(
         title="BandKey DataCenter",
         openapi_tags=[{"name": name} for name in tags],
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(base_lexicon_router)
     app.include_router(subscriptions_router)
     app.include_router(modules_router)
+    app.include_router(feedback_router)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, error: HTTPException):
